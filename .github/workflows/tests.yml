@@ -1,0 +1,27 @@
+# Test hors ligne du nettoyage des captures (fausses réponses de l'API).
+# Rien n'est supprimé ni commité ici.
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  nettoyage:
+    name: Nettoyage des captures (hors ligne)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Node est présent
+        run: node --version
+      - name: Tests du nettoyage, sans réseau
+        run: node outils/test_nettoyage.mjs
