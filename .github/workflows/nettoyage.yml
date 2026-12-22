@@ -1,0 +1,82 @@
+# Nettoyage des captures : supprime les images des tickets fermés depuis assez longtemps
+# et que plus aucun ticket ouvert n'affiche (voir le README).
+# Tourne une fois par jour et à la main. À la main, la simulation est activée par défaut
+# et ne supprime rien. La suppression n'a lieu que depuis la branche main.
+# Seul le jeton intégré GITHUB_TOKEN est utilisé.
+# Une image supprimée reste dans l'historique git.
+name: Nettoyage des captures
+
+on:
+  schedule:
+    # heure UTC
+    - cron: '40 3 * * *'
+  workflow_dispatch:
+    inputs:
+      simulation:
+        description: "Simulation : liste ce qui serait supprimé, sans rien supprimer"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+  issues: read
+
+concurrency:
+  group: nettoyage-captures
+  cancel-in-progress: false
+
+jobs:
+  nettoyage:
+    name: Captures des tickets fermés
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # les identifiants par défaut sont gardés : le push en a besoin
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Node est présent
+        run: node --version
+
+      - name: Chercher les captures à supprimer
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENEMENT: ${{ github.event_name }}
+          SIMULATION: ${{ inputs.simulation }}
+          BRANCHE: ${{ github.ref }}
+        run: |
+          # Toute valeur vide ou inattendue laisse le mode simulation.
+          mode=""
+          if [[ "$BRANCHE" == "refs/heads/main" ]]; then
+            if [[ "$EVENEMENT" == "schedule" ]] || [[ "$EVENEMENT" == "workflow_dispatch" && "$SIMULATION" == "false" ]]; then
+              mode="--supprimer"
+            fi
+          fi
+          # $mode sans guillemets exprès : vide, il ne donne aucun argument
+          node outils/nettoyage.mjs $mode
+
+      # Atteinte seulement si l'étape précédente a réussi.
+      - name: Commiter les suppressions
+        run: |
+          git add -u
+          liste=$(git diff --cached --name-status --no-renames)
+          if [[ -z "$liste" ]]; then
+            echo 'Rien à supprimer.'
+            exit 0
+          fi
+          # Seules des suppressions de captures <année>/<mois>/<uuid> sont acceptées.
+          motif='^D'$'\t''[0-9]{4}/(0[1-9]|1[0-2])/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(jpg|png|webp)$'
+          # grep -v rend 1 quand aucune ligne n'est hors motif : seul ce code laisse passer.
+          code=0
+          refus=$(grep -Ev -- "$motif" <<<"$liste") || code=$?
+          if [[ "$code" -ne 1 ]]; then
+            echo "::error::Changement inattendu, aucun commit."
+            printf '%s\n' "$refus"
+            exit 1
+          fi
+          nombre=$(grep -c '' <<<"$liste")
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Nettoyage : $nombre capture(s) de tickets fermés"
+          # Si le push est refusé (une capture est arrivée entre-temps), le job échoue
+          # et le passage du lendemain recommence : pas de boucle de rebase.
+          git push
