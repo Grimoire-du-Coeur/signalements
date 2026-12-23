@@ -2,7 +2,7 @@
 # et que plus aucun ticket ouvert n'affiche (voir le README).
 # Tourne une fois par jour et à la main. À la main, la simulation est activée par défaut
 # et ne supprime rien. La suppression n'a lieu que depuis la branche main.
-# Seul le jeton intégré GITHUB_TOKEN est utilisé.
+# Le push se fait avec l'application « grimoire-robot » si elle est réglée, sinon avec GITHUB_TOKEN.
 # Une image supprimée reste dans l'historique git.
 name: Nettoyage des captures
 
@@ -30,9 +30,24 @@ jobs:
     name: Captures des tickets fermés
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # Une simulation lancée depuis une autre branche n'a pas besoin du robot.
+    environment: ${{ github.ref == 'refs/heads/main' && 'robot' || '' }}
     steps:
+      # L'application GitHub « grimoire-robot » est la seule autorisée à pousser sur main sans pull
+      # request. Tant qu'elle n'est pas réglée (environnement « robot »), le jeton intégré sert encore.
+      - name: Jeton du robot
+        id: robot
+        if: ${{ vars.ROBOT_CLIENT_ID }}
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.ROBOT_CLIENT_ID }}
+          private-key: ${{ secrets.ROBOT_CLE_PRIVEE }}
+          permission-contents: write
+
       # les identifiants par défaut sont gardés : le push en a besoin
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          token: ${{ steps.robot.outputs.token || github.token }}
 
       - name: Node est présent
         run: node --version
